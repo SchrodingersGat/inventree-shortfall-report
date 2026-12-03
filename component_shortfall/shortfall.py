@@ -159,6 +159,50 @@ def update_part_requirements(
     return requirements["shortfall"] - initial_shortfall
 
 
+def get_excluded_order_ids(model_class) -> set[int]:
+    """Return the IDs of orders which are flagged for exclusion from shortfall calculations.
+
+    An order is excluded if the parameter template selected by the
+    EXCLUDE_ORDER_PARAMETER plugin setting is applied to it. If the template is
+    a checkbox, the parameter value must also be truthy (so an order can be
+    explicitly "un-excluded" by unchecking it).
+
+    Arguments:
+        model_class: The order model class (e.g. Build or SalesOrder)
+
+    Returns:
+        A set of primary keys for orders which should be excluded
+    """
+
+    from django.contrib.contenttypes.models import ContentType
+    from InvenTree.helpers import str2bool
+
+    plugin = get_plugin()
+    template_id = plugin.get_setting("EXCLUDE_ORDER_PARAMETER") if plugin else None
+
+    if not template_id:
+        return set()
+
+    try:
+        template = common_models.ParameterTemplate.objects.get(pk=template_id)
+    except (ValueError, common_models.ParameterTemplate.DoesNotExist):
+        logger.warning(
+            "Invalid EXCLUDE_ORDER_PARAMETER template ID",
+            template_id=template_id,
+        )
+        return set()
+
+    parameters = common_models.Parameter.objects.filter(
+        template=template,
+        model_type=ContentType.objects.get_for_model(model_class),
+    )
+
+    if template.checkbox:
+        return {p.model_id for p in parameters if str2bool(p.data)}
+
+    return set(parameters.values_list("model_id", flat=True))
+
+
 def get_outstanding_sales_order_parts(
     horizon_date: date | None = None,
 ) -> dict:
@@ -176,7 +220,7 @@ def get_outstanding_sales_order_parts(
     """
 
     from django.db.models import Q
-    from order.models import SalesOrderLineItem
+    from order.models import SalesOrder, SalesOrderLineItem
     from order.status_codes import SalesOrderStatus, SalesOrderStatusGroups
 
     # Find all open sales order line items which are not completed
@@ -196,6 +240,10 @@ def get_outstanding_sales_order_parts(
         sales_order_lines = sales_order_lines.exclude(
             order__status=SalesOrderStatus.PENDING
         )
+
+    # Exclude sales orders flagged via the "exclude" parameter
+    if excluded_ids := get_excluded_order_ids(SalesOrder):
+        sales_order_lines = sales_order_lines.exclude(order_id__in=excluded_ids)
 
     # Exclude orders whose target date lies beyond the horizon (undated orders are always included)
     if horizon_date:
@@ -235,7 +283,7 @@ def get_outstanding_build_order_parts(
         - horizon_date: Optional cutoff date; build orders with a target date beyond this are excluded
     """
 
-    from build.models import BuildLine
+    from build.models import Build, BuildLine
     from build.status_codes import BuildStatus, BuildStatusGroups
     from django.db.models import Q
 
@@ -258,6 +306,10 @@ def get_outstanding_build_order_parts(
 
     if exclude_pending_builds:
         build_order_lines = build_order_lines.exclude(build__status=BuildStatus.PENDING)
+
+    # Exclude build orders flagged via the "exclude" parameter
+    if excluded_ids := get_excluded_order_ids(Build):
+        build_order_lines = build_order_lines.exclude(build_id__in=excluded_ids)
 
     # Exclude build orders whose target date lies beyond the horizon (undated builds are always included)
     if horizon_date:
@@ -496,9 +548,9 @@ def get_dated_demand_events(part_ids) -> dict[int, list[tuple[date, Decimal]]]:
     the parent's own resolved shortfall date (see `compute_shortfall_dates`).
     """
 
-    from build.models import BuildLine
+    from build.models import Build, BuildLine
     from build.status_codes import BuildStatusGroups
-    from order.models import SalesOrderLineItem
+    from order.models import SalesOrder, SalesOrderLineItem
     from order.status_codes import SalesOrderStatusGroups
 
     events = defaultdict(list)
@@ -509,6 +561,9 @@ def get_dated_demand_events(part_ids) -> dict[int, list[tuple[date, Decimal]]]:
         shipped__lt=F("quantity"),
         part_id__in=part_ids,
     ).select_related("order")
+
+    if excluded_so_ids := get_excluded_order_ids(SalesOrder):
+        sales_order_lines = sales_order_lines.exclude(order_id__in=excluded_so_ids)
 
     for line in sales_order_lines:
         deficit = line.quantity - line.shipped
@@ -526,6 +581,9 @@ def get_dated_demand_events(part_ids) -> dict[int, list[tuple[date, Decimal]]]:
         consumed__lt=F("quantity"),
         bom_item__sub_part_id__in=part_ids,
     ).select_related("build", "bom_item")
+
+    if excluded_bo_ids := get_excluded_order_ids(Build):
+        build_lines = build_lines.exclude(build_id__in=excluded_bo_ids)
 
     for line in build_lines:
         deficit = line.quantity - line.consumed

@@ -33,6 +33,7 @@ Requirements are gathered from open Sales Orders and active Build Orders. For ea
 | `HIDE_NO_SHORTFALL` | True | Omit zero-shortfall rows from the report |
 | `EXCLUDE_PENDING_BUILD_ORDERS` | False | Skip build orders with *pending* status |
 | `EXCLUDE_PENDING_SALES_ORDERS` | False | Skip sales orders with *pending* status |
+| `EXCLUDE_ORDER_PARAMETER` | — | Skip build/sales orders which have this parameter applied (checkbox templates must be checked) |
 | `SHORTFALL_HORIZON_MONTHS` | 12 | Ignore orders due further than N months away (0 = no limit) |
 | `SHORTFALL_REPORT_DAYS` | 7 | Email schedule cadence (0 = disabled) |
 | `SHORTFALL_REPORT_GROUP` | — | User group that receives email reports |
