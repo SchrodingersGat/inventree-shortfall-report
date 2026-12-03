@@ -20,6 +20,16 @@ TOMORROW = date.today() + timedelta(days=1)
 NEXT_YEAR = date.today() + timedelta(days=400)
 
 
+def add_parameter(instance, template, data):
+    """Apply a parameter (for the given template) to a model instance."""
+    return Parameter.objects.create(
+        model_type=ContentType.objects.get_for_model(instance.__class__),
+        model_id=instance.pk,
+        template=template,
+        data=data,
+    )
+
+
 class ShortfallTestCase(InvenTreeTestCase):
     """Base test case which creates a simple assembly for shortfall tests."""
 
@@ -154,6 +164,56 @@ class OutstandingSalesOrderPartsTests(ShortfallTestCase):
         finally:
             plugin.set_setting('EXCLUDE_PENDING_SALES_ORDERS', False)
 
+    def test_order_excluded_by_parameter(self):
+        """Sales orders with the EXCLUDE_ORDER_PARAMETER parameter applied are excluded."""
+        excluded = self.create_order(self.assembly, 10)
+        self.create_order(self.assembly, 3)
+
+        template = ParameterTemplate.objects.create(name='Exclude SO')
+        add_parameter(excluded, template, 'yes')
+
+        plugin = self.get_plugin()
+
+        # Setting not configured - both orders count
+        outstanding = shortfall.get_outstanding_sales_order_parts()
+        self.assertEqual(outstanding[self.assembly.pk]['required'], 13)
+
+        plugin.set_setting('EXCLUDE_ORDER_PARAMETER', template.pk)
+        try:
+            outstanding = shortfall.get_outstanding_sales_order_parts()
+            self.assertEqual(outstanding[self.assembly.pk]['required'], 3)
+
+            # Dated demand events must also skip the excluded order
+            events = shortfall.get_dated_demand_events([self.assembly.pk])
+            self.assertEqual(
+                sum(qty for _, qty in events[self.assembly.pk]), Decimal(-3)
+            )
+        finally:
+            plugin.set_setting('EXCLUDE_ORDER_PARAMETER', '')
+
+    def test_checkbox_parameter_must_be_true(self):
+        """A checkbox exclusion parameter only excludes the order when checked."""
+        so = self.create_order(self.assembly, 10)
+
+        template = ParameterTemplate.objects.create(
+            name='Exclude SO Checkbox', checkbox=True
+        )
+        param = add_parameter(so, template, 'false')
+
+        plugin = self.get_plugin()
+        plugin.set_setting('EXCLUDE_ORDER_PARAMETER', template.pk)
+        try:
+            outstanding = shortfall.get_outstanding_sales_order_parts()
+            self.assertIn(self.assembly.pk, outstanding)
+
+            param.data = 'true'
+            param.save()
+
+            outstanding = shortfall.get_outstanding_sales_order_parts()
+            self.assertNotIn(self.assembly.pk, outstanding)
+        finally:
+            plugin.set_setting('EXCLUDE_ORDER_PARAMETER', '')
+
     def test_horizon_date_excludes_far_future_orders(self):
         """Orders with a target date beyond the horizon are excluded."""
         self.create_order(self.assembly, 10, target_date=NEXT_YEAR)
@@ -267,6 +327,40 @@ class OutstandingBuildOrderPartsTests(ShortfallTestCase):
             self.assertNotIn(self.component.pk, outstanding)
         finally:
             plugin.set_setting('EXCLUDE_PENDING_BUILD_ORDERS', False)
+
+    def test_build_excluded_by_parameter(self):
+        """Build orders with the EXCLUDE_ORDER_PARAMETER parameter applied are excluded."""
+        excluded = self.create_build(quantity=10)
+        self.create_build(quantity=1)
+
+        template = ParameterTemplate.objects.create(name='Exclude BO')
+        add_parameter(excluded, template, 'yes')
+
+        plugin = self.get_plugin()
+        plugin.set_setting('EXCLUDE_ORDER_PARAMETER', template.pk)
+        try:
+            outstanding = shortfall.get_outstanding_build_order_parts()
+            # Only the 1x build remains: 1 * 2 components
+            self.assertEqual(outstanding[self.component.pk]['required'], 2)
+
+            events = shortfall.get_dated_demand_events([self.component.pk])
+            self.assertEqual(
+                sum(qty for _, qty in events[self.component.pk]), Decimal(-2)
+            )
+        finally:
+            plugin.set_setting('EXCLUDE_ORDER_PARAMETER', '')
+
+    def test_invalid_exclude_parameter_ignored(self):
+        """An invalid EXCLUDE_ORDER_PARAMETER template ID does not exclude anything."""
+        self.create_build(quantity=10)
+
+        plugin = self.get_plugin()
+        plugin.set_setting('EXCLUDE_ORDER_PARAMETER', 999999)
+        try:
+            outstanding = shortfall.get_outstanding_build_order_parts()
+            self.assertEqual(outstanding[self.component.pk]['required'], 20)
+        finally:
+            plugin.set_setting('EXCLUDE_ORDER_PARAMETER', '')
 
     def test_horizon_date_excludes_far_future_builds(self):
         """Builds with a target date beyond the horizon are excluded."""

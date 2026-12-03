@@ -58,6 +58,11 @@ class ComponentShortfall(
             "default": False,
             "validator": bool,
         },
+        "EXCLUDE_ORDER_PARAMETER": {
+            "name": "Exclude From Shortfall Parameter",
+            "description": "Build orders and sales orders which have this parameter applied are excluded from shortfall calculations",
+            "model": "common.parametertemplate",
+        },
         "SHORTFALL_REPORT_DAYS": {
             "name": "Shortfall Report Days",
             "description": "Number of days between automatic shortfall report generation (set to 0 to disable)",
@@ -124,17 +129,15 @@ class ComponentShortfall(
 
         items = []
 
-        items.append(
-            {
-                "key": "component-shortfall-dashboard",
-                "title": "Shortfall Report",
-                "description": "Generate a component shortfall report",
-                "icon": "ti:clipboard-check:outline",
-                "source": self.plugin_static_file(
-                    "Dashboard.js:renderComponentShortfallDashboardItem"
-                ),
-            }
-        )
+        items.append({
+            "key": "component-shortfall-dashboard",
+            "title": "Shortfall Report",
+            "description": "Generate a component shortfall report",
+            "icon": "ti:clipboard-check:outline",
+            "source": self.plugin_static_file(
+                "Dashboard.js:renderComponentShortfallDashboardItem"
+            ),
+        })
 
         return items
 
